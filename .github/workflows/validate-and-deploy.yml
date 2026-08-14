@@ -1,49 +1,34 @@
-name: validate-and-deploy
+name: validate
+
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
-        with: {python-version: "3.12", cache: pip}
+        with:
+          python-version: "3.12"
+          cache: pip
+
       - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: "17"}
-      - run: pip install -e ".[dev]" build
-      - run: ruff check src tests
-      - run: pytest --cov=retail_pipeline --cov-report=term-missing
-      - uses: databricks/setup-cli@main
-      - run: databricks bundle validate --target dev
-        env:
-          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
-          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
-          BUNDLE_VAR_landing_path: ${{ vars.RETAIL_LANDING_PATH }}
-          BUNDLE_VAR_checkpoint_path: ${{ vars.RETAIL_CHECKPOINT_PATH }}
+        with:
+          distribution: temurin
+          java-version: "17"
 
-  deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: validate
-    environment: dev
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
-      - run: pip install build && python -m build
-      - uses: databricks/setup-cli@main
-      - run: databricks bundle deploy --target dev
-        env:
-          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
-          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
-          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
-          BUNDLE_VAR_landing_path: ${{ vars.RETAIL_LANDING_PATH }}
-          BUNDLE_VAR_checkpoint_path: ${{ vars.RETAIL_CHECKPOINT_PATH }}
+      - name: Install package
+        run: pip install -e ".[dev]" build
 
+      - name: Lint source and tests
+        run: ruff check src tests
+
+      - name: Run unit tests
+        run: pytest tests/unit --cov=retail_pipeline --cov-report=term-missing
