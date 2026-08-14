@@ -1,0 +1,105 @@
+{
+  "parameters": {
+    "batch_id": {"type": "String", "defaultValue": "manual"}
+  },
+  "activities": [
+    {
+      "name": "Lookup enabled entities",
+      "type": "Lookup",
+      "policy": {"timeout": "0.01:00:00", "retry": 2, "retryIntervalInSeconds": 30},
+      "typeProperties": {
+        "source": {
+          "type": "AzureSqlSource",
+          "sqlReaderQuery": "SELECT source_schema, source_table, sink_path, primary_key, watermark_column, last_watermark, load_type FROM dbo.IngestionControl WHERE enabled = 1"
+        },
+        "dataset": {"referenceName": "ds_wwi_table", "type": "DatasetReference", "parameters": {"schema": "dbo", "table": "IngestionControl"}},
+        "firstRowOnly": false
+      }
+    },
+    {
+      "name": "For each entity",
+      "type": "ForEach",
+      "dependsOn": [{"activity": "Lookup enabled entities", "dependencyConditions": ["Succeeded"]}],
+      "typeProperties": {
+        "isSequential": false,
+        "batchCount": 3,
+        "items": {"value": "@activity('Lookup enabled entities').output.value", "type": "Expression"},
+        "activities": [
+          {
+            "name": "Copy incremental batch",
+            "type": "Copy",
+            "policy": {"timeout": "0.02:00:00", "retry": 2, "retryIntervalInSeconds": 30},
+            "inputs": [{"referenceName": "ds_wwi_table", "type": "DatasetReference", "parameters": {"schema": {"value": "@item().source_schema", "type": "Expression"}, "table": {"value": "@item().source_table", "type": "Expression"}}}],
+            "outputs": [{"referenceName": "ds_landing_parquet", "type": "DatasetReference", "parameters": {"table": {"value": "@item().sink_path", "type": "Expression"}, "batch_id": {"value": "@pipeline().parameters.batch_id", "type": "Expression"}}}],
+            "typeProperties": {
+              "source": {
+                "type": "AzureSqlSource",
+                "sqlReaderQuery": {"value": "@concat('SELECT * FROM [',item().source_schema,'].[',item().source_table,'] WHERE [',item().watermark_column,'] > CONVERT(datetime2, ''',item().last_watermark,''', 126)')", "type": "Expression"},
+                "queryTimeout": "02:00:00"
+              },
+              "sink": {"type": "ParquetSink", "storeSettings": {"type": "AzureBlobFSWriteSettings"}, "formatSettings": {"type": "ParquetWriteSettings"}},
+              "enableStaging": false
+            }
+          },
+          {
+            "name": "Advance watermark after success",
+            "type": "Script",
+            "dependsOn": [{"activity": "Copy incremental batch", "dependencyConditions": ["Succeeded"]}],
+            "linkedServiceName": {"referenceName": "ls_wwi_azure_sql", "type": "LinkedServiceReference"},
+            "typeProperties": {
+              "scripts": [{"type": "NonQuery", "text": {"value": "@concat('EXEC dbo.AdvanceIngestionWatermark @source_schema=''',item().source_schema,''', @source_table=''',item().source_table,''';')", "type": "Expression"}}],
+              "scriptBlockExecutionTimeout": "00:10:00"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Run Bronze ingestion",
+      "type": "DatabricksNotebook",
+      "dependsOn": [{"activity": "For each entity", "dependencyConditions": ["Succeeded"]}],
+      "policy": {"timeout": "0.02:00:00", "retry": 1, "retryIntervalInSeconds": 30},
+      "linkedServiceName": {"referenceName": "ls_databricks_retail", "type": "LinkedServiceReference"},
+      "typeProperties": {
+        "notebookPath": "/Users/frhanaliawan2@gmail.com/retail_lakehouse_project/01_bronze_ingestion",
+        "baseParameters": {
+          "batch_id": {"value": "@pipeline().parameters.batch_id", "type": "Expression"}
+        }
+      }
+    },
+    {
+      "name": "Run Silver transform",
+      "type": "DatabricksNotebook",
+      "dependsOn": [{"activity": "Run Bronze ingestion", "dependencyConditions": ["Succeeded"]}],
+      "policy": {"timeout": "0.02:00:00", "retry": 1, "retryIntervalInSeconds": 30},
+      "linkedServiceName": {"referenceName": "ls_databricks_retail", "type": "LinkedServiceReference"},
+      "typeProperties": {
+        "notebookPath": "/Users/frhanaliawan2@gmail.com/retail_lakehouse_project/02_silver_transform",
+        "baseParameters": {
+          "batch_id": {"value": "@pipeline().parameters.batch_id", "type": "Expression"}
+        }
+      }
+    },
+    {
+      "name": "Run Gold build",
+      "type": "DatabricksNotebook",
+      "dependsOn": [{"activity": "Run Silver transform", "dependencyConditions": ["Succeeded"]}],
+      "policy": {"timeout": "0.02:00:00", "retry": 1, "retryIntervalInSeconds": 30},
+      "linkedServiceName": {"referenceName": "ls_databricks_retail", "type": "LinkedServiceReference"},
+      "typeProperties": {
+        "notebookPath": "/Users/frhanaliawan2@gmail.com/retail_lakehouse_project/03_gold_build"
+      }
+    },
+    {
+      "name": "Run Validation",
+      "type": "DatabricksNotebook",
+      "dependsOn": [{"activity": "Run Gold build", "dependencyConditions": ["Succeeded"]}],
+      "policy": {"timeout": "0.02:00:00", "retry": 1, "retryIntervalInSeconds": 30},
+      "linkedServiceName": {"referenceName": "ls_databricks_retail", "type": "LinkedServiceReference"},
+      "typeProperties": {
+        "notebookPath": "/Users/frhanaliawan2@gmail.com/retail_lakehouse_project/04_validation"
+      }
+    }
+  ],
+  "annotations": ["metadata-driven", "watermark-after-copy", "adf-orchestrates-databricks"]
+}

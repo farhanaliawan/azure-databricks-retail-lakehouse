@@ -1,0 +1,74 @@
+resources:
+  jobs:
+    retail_medallion:
+      name: retail-medallion-${bundle.target}
+      max_concurrent_runs: 1
+      queue:
+        enabled: true
+      parameters:
+        - name: batch_id
+          default: "{{job.start_time.iso_datetime}}"
+      job_clusters:
+        - job_cluster_key: retail_job_cluster
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: Standard_D4ds_v5
+            num_workers: 1
+            data_security_mode: SINGLE_USER
+            autotermination_minutes: 15
+            spark_env_vars:
+              ENVIRONMENT: ${bundle.target}
+              RETAIL_CATALOG: ${var.catalog}
+              RETAIL_LANDING_PATH: ${var.landing_path}
+              RETAIL_CHECKPOINT_PATH: ${var.checkpoint_path}
+      tasks:
+        - task_key: initialize_catalog
+          spark_python_task:
+            python_file: ../src/retail_pipeline/setup_catalog.py
+          job_cluster_key: retail_job_cluster
+          libraries:
+            - whl: ../dist/*.whl
+        - task_key: bronze
+          depends_on:
+            - task_key: initialize_catalog
+          for_each_task:
+            inputs: '["orders","order_lines","invoices","invoice_lines","customers","stock_items"]'
+            concurrency: 3
+            task:
+              task_key: bronze_entity
+              spark_python_task:
+                python_file: ../src/retail_pipeline/bronze/ingest.py
+                parameters: ["--table", "{{input}}", "--batch-id", "{{job.parameters.batch_id}}"]
+              job_cluster_key: retail_job_cluster
+              libraries:
+                - whl: ../dist/*.whl
+        - task_key: silver
+          depends_on:
+            - task_key: bronze
+          for_each_task:
+            inputs: '["orders","order_lines","invoices","invoice_lines","customers","stock_items"]'
+            concurrency: 3
+            task:
+              task_key: silver_entity
+              spark_python_task:
+                python_file: ../src/retail_pipeline/silver/transform.py
+                parameters: ["--table", "{{input}}", "--batch-id", "{{job.parameters.batch_id}}"]
+              job_cluster_key: retail_job_cluster
+              libraries:
+                - whl: ../dist/*.whl
+        - task_key: gold
+          depends_on:
+            - task_key: silver
+          spark_python_task:
+            python_file: ../src/retail_pipeline/gold/build.py
+          job_cluster_key: retail_job_cluster
+          libraries:
+            - whl: ../dist/*.whl
+        - task_key: reconcile
+          depends_on:
+            - task_key: gold
+          spark_python_task:
+            python_file: ../src/retail_pipeline/gold/reconcile.py
+          job_cluster_key: retail_job_cluster
+          libraries:
+            - whl: ../dist/*.whl

@@ -1,0 +1,7 @@
+subscription_id = "00000000-0000-0000-0000-000000000000"
+environment = "dev"
+expires_on = "2026-08-31"
+sql_admin_login = "sqladminuser"
+sql_admin_password = "set-with-TF_VAR_sql_admin_password-not-in-this-file"
+alert_email = "you@example.com"
+

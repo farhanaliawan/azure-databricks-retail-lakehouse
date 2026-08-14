@@ -1,0 +1,46 @@
+# Python / local dev
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Local environment and CLI auth
+.env
+.env.*
+!.env.example
+.databricks/
+
+# Terraform local state / plans / providers
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+terraform.tfvars.json
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Large source data and generated local artifacts
+data/*.bacpac
+data/*.bak
+data/*.zip
+data/*.parquet
+
+# Secrets / exported credentials
+*secret*
+*token*
+*.pem
+*.key
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
